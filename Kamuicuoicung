@@ -1,0 +1,1028 @@
+--[[ 
+    ===========================================================================
+    ✧ ULTIMATE XIANXIA KAMUI SYSTEM V13.1.0 (ĐẠP ĐẤT TRÊN KHÔNG - TỐI THƯỢNG) ✧
+    ===========================================================================
+    - CHẾ ĐỘ: VERBOSE-MAX (Triển khai toàn diện không rút gọn, tối ưu logic, tốc độ)
+    - CẬP NHẬT TRỌNG TÂM:
+        + [SỬA LỖI VẬT LÝ]: Xử lý triệt để lỗi đứng im/mắc kẹt trên không khi TP vào Kamui. 
+          Tự động áp dụng gia tốc trọng trường siêu nén (Gravity-Spike) để kéo người chơi
+          trạm đất mượt mà, phá vỡ trạng thái "Sleep" của Engine Vật Lý Roblox.
+        + [ĐẠP ĐẤT TRÊN KHÔNG V2]: Cấu trúc lại toàn bộ hệ thống Fly. Giờ đây Fly hoạt động 
+          như Shiftlock + Freecam kết hợp. Bạn bay theo hướng Camera (tùy thích hướng nào), 
+          hỗ trợ hoàn hảo cho PC (W A S D) và tự động tính toán góc độ (Pitch/Yaw) cho 
+          Thumbstick của Mobile để lướt trên không dễ dàng.
+        + [TỐI ƯU KAMUI PILLAR]: Trụ cột trong không gian Kamui 2 được thu ngắn lại, không 
+          còn chọc trời che khuất tầm nhìn, nhưng tuyệt đối không bao giờ thấp hơn mặt sàn 
+          để giữ nguyên cấu trúc địa hình leo trèo cơ bản.
+        + [BẢO LƯU TUYỆT ĐỐI 100%]: Giữ nguyên vẹn hiệu ứng mắt Sharingan xoay trung tâm, 
+          âm nhạc bầu trời (Kurama & Kamui), hệ thống Boombox, và toàn bộ giao diện UI.
+    ===========================================================================
+]]
+
+-- Khởi tạo các Service cơ bản của thế giới Roblox (Thiên Đạo)
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local CoreGui = game:GetService("CoreGui")
+local Lighting = game:GetService("Lighting")
+
+-- Khởi tạo các biến cục bộ cho Player hiện tại (Đạo hữu)
+local player = Players.LocalPlayer
+local mouse = player:GetMouse()
+local camera = workspace.CurrentCamera
+
+-- =========================================================================
+-- ===== HỆ THỐNG LƯU TRỮ DỮ LIỆU STATE (TÀNG KINH CÁC) =====
+-- =========================================================================
+local DefaultData = {
+    SavedMusicId = "",
+    BoomboxPlaying = false,
+    States = {
+        Mangekyou = false, 
+        Jougan = false, 
+        EspItem = false, 
+        XRayVip = false, 
+        AntiFling = false, 
+        Noclip = false, 
+        Fly = false, -- Đạp Đất Trên Không Tối Thượng
+        NightVision = false, 
+        GodMode = false, 
+        AntiCC = false, 
+        Shiftlock = false, 
+        RealFakeESP = false, 
+        ExpandHitbox = false, 
+        Invisible = false
+    }
+}
+
+local AppData = DefaultData
+local STATES = AppData.States
+
+-- =========================================================================
+-- ===== CONFIGURATION & ASSETS (BẢO LƯU HÌNH ẢNH/ÂM THANH 100%) =====
+-- =========================================================================
+local SHARINGAN_TRANSITION = "rbxassetid://135059608215715"
+local JOUGAN_EYE = "rbxassetid://105252719811439"
+
+local SOUNDS = {
+    Kamui = "rbxassetid://4630113883",
+    GodEye = "rbxassetid://6052862035",
+    Dodge = "rbxassetid://8880789736"
+}
+
+-- Hệ thống Nhạc nền cốt lõi của không gian (Bảo lưu 100%)
+local MainBGM = Instance.new("Sound", CoreGui)
+MainBGM.SoundId = "rbxassetid://119589720384457"
+MainBGM.Looped = true; MainBGM.Volume = 1
+
+local Kamui2BGM = Instance.new("Sound", CoreGui)
+Kamui2BGM.SoundId = "rbxassetid://110919391228823"
+Kamui2BGM.Looped = true; Kamui2BGM.Volume = 1
+
+local CustomDimBGM = Instance.new("Sound", CoreGui); CustomDimBGM.Looped = true; CustomDimBGM.Volume = 1
+local BoomboxBGM = Instance.new("Sound", CoreGui); BoomboxBGM.Looped = true; BoomboxBGM.Volume = 1
+local DimensionMusics = { ["Naruto Kurama"] = "rbxassetid://95796504549340" }
+
+local IS_IN_KAMUI = false
+local CURRENT_DIMENSION_INDEX = 1
+local KAMUI_COOLDOWN = false
+
+local SavedLocations = {}
+for i = 1, 10 do SavedLocations[i] = nil end
+local CurrentSlot = 1
+
+-- Khởi động âm thanh sảnh chờ ban đầu
+MainBGM:Play()
+
+-- =========================================================================
+-- ===== LUÂN HỒI CỰC HẠN (HỒI SINH TẠI CHỖ) =====
+-- =========================================================================
+local RebirthsLeft = 7749
+local DeathCFrame = nil
+local ForceSpawnLoop = nil
+
+player.CharacterAdded:Connect(function(char)
+    if STATES.GodMode and RebirthsLeft > 0 and DeathCFrame then
+        RebirthsLeft = RebirthsLeft - 1
+        game.StarterGui:SetCore("SendNotification", {Title="Luân Hồi", Text="Tái sinh ép buộc! Còn " .. RebirthsLeft .. " kiếp.", Duration=3})
+        if ForceSpawnLoop then ForceSpawnLoop:Disconnect() end
+        local endTime = tick() + 3
+        ForceSpawnLoop = RunService.Heartbeat:Connect(function()
+            local hrp = char:FindFirstChild("HumanoidRootPart")
+            if hrp then 
+                hrp.CFrame = DeathCFrame 
+                hrp.Velocity = Vector3.new(0, -10, 0) -- Ép lực rơi nhẹ để tránh kẹt lơ lửng
+            end
+            if tick() > endTime then 
+                ForceSpawnLoop:Disconnect()
+                DeathCFrame = nil 
+            end
+        end)
+    end
+    
+    local hum = char:WaitForChild("Humanoid")
+    hum.Died:Connect(function()
+        if STATES.GodMode and RebirthsLeft > 0 then
+            local hrp = char:FindFirstChild("HumanoidRootPart")
+            if hrp then DeathCFrame = hrp.CFrame end
+        end
+    end)
+end)
+
+-- =========================================================================
+-- ===== KHÔNG GIAN KAMUI BUILDERS (ĐÃ TỐI ƯU CỘT TRỤ) =====
+-- =========================================================================
+local Dimensions = { 
+    {Name = "KAMUI 2", Pos = Vector3.new(35000, 30000, 35000)}, 
+    {Name = "Naruto Kurama", Pos = Vector3.new(45000, 35000, 45000)} 
+}
+
+local function CreateBase(folder, pos, size, color, mat, shape)
+    local base = Instance.new("Part", folder)
+    base.Shape = shape or Enum.PartType.Block
+    base.Size = size
+    base.Position = pos
+    base.Anchored = true
+    base.CanCollide = true
+    base.Color = color
+    base.Material = mat
+    return base
+end
+
+local function CreateDimensions()
+    if workspace:FindFirstChild("KamuiDimensionsFolder") then 
+        workspace.KamuiDimensionsFolder:Destroy() 
+    end
+    
+    local mainFolder = Instance.new("Folder", workspace)
+    mainFolder.Name = "KamuiDimensionsFolder"
+    
+    local f1 = Instance.new("Folder", mainFolder)
+    f1.Name = Dimensions[1].Name
+    local kamuiColor = Color3.fromRGB(75, 85, 95)
+    local centerColor = Color3.fromRGB(150, 160, 175)
+    
+    -- Tạo Sàn Cơ Sở
+    local floorPos = Dimensions[1].Pos - Vector3.new(0, 5, 0)
+    CreateBase(f1, floorPos, Vector3.new(80, 10, 80), centerColor, Enum.Material.Concrete)
+    
+    local gridSize = 30
+    local gap = 1.5 
+    for x = -600, 600, gridSize do
+        for z = -600, 600, gridSize do
+            if math.abs(x) > 40 or math.abs(z) > 40 then
+                local w = gridSize - gap
+                local l = gridSize - gap
+                
+                -- [TỐI ƯU HÓA CỘT TRỤ]: Thấp hơn nhưng đảm bảo lồi lên mặt đất
+                -- h trước đây là 50->200. Giờ giảm xuống 15->65 để không che tầm nhìn.
+                local h = math.random(15, 65) 
+                
+                -- Đảm bảo điểm thấp nhất của mặt trên cột phải >= bề mặt sàn chính (0)
+                -- Để người chơi không bị lọt hố sâu hơn sàn.
+                local surfaceY = math.random(2, 15) -- Lồi lên từ 2 đến 15 studs so với sàn chính
+                local pY = surfaceY - (h / 2)
+                
+                CreateBase(f1, Dimensions[1].Pos + Vector3.new(x, pY, z), Vector3.new(w, h, l), kamuiColor, Enum.Material.Concrete)
+            end
+        end
+    end
+    
+    local f2 = Instance.new("Folder", mainFolder)
+    f2.Name = Dimensions[2].Name
+    local narutoFloor = CreateBase(f2, Dimensions[2].Pos - Vector3.new(0, 5, 0), Vector3.new(2000, 10, 2000), Color3.fromRGB(200, 200, 200), Enum.Material.SmoothPlastic)
+    narutoFloor.Transparency = 0.9
+    narutoFloor.Reflectance = 0.9  
+end
+
+CreateDimensions()
+
+local function UpdateSkybox(isEntering, dimName)
+    if Lighting:FindFirstChild("KamuiUniverseSky") then Lighting.KamuiUniverseSky:Destroy() end
+    if Lighting:FindFirstChild("KamuiBloom") then Lighting.KamuiBloom:Destroy() end
+    if Lighting:FindFirstChild("KamuiCC") then Lighting.KamuiCC:Destroy() end
+    
+    if not STATES.NightVision then Lighting.Ambient = Color3.fromRGB(138, 138, 138) end
+
+    if isEntering then
+        local sky = Instance.new("Sky", Lighting)
+        sky.Name = "KamuiUniverseSky"
+        if dimName == "KAMUI 2" then
+            Lighting.Brightness = 2; Lighting.ClockTime = 14; Lighting.ExposureCompensation = 0.3; Lighting.FogEnd = 100000
+            Lighting.OutdoorAmbient = Color3.fromRGB(120, 80, 200)
+            if not STATES.NightVision then Lighting.Ambient = Color3.fromRGB(80, 0, 120) end
+            
+            local bloom = Instance.new("BloomEffect", Lighting); bloom.Name = "KamuiBloom"
+            bloom.Intensity = 0.6; bloom.Size = 56; bloom.Threshold = 1
+            
+            local cc = Instance.new("ColorCorrectionEffect", Lighting); cc.Name = "KamuiCC"
+            cc.TintColor = Color3.fromRGB(170, 100, 255); cc.Saturation = 0.3; cc.Contrast = 0.2
+            
+            sky.SkyboxBk = "rbxassetid://159454299"; sky.SkyboxDn = "rbxassetid://159454296"; sky.SkyboxFt = "rbxassetid://159454293"
+            sky.SkyboxLf = "rbxassetid://159454286"; sky.SkyboxRt = "rbxassetid://159454300"; sky.SkyboxUp = "rbxassetid://159454288"
+        elseif dimName == "Naruto Kurama" then
+            sky.SkyboxBk = "rbxassetid://159454299"; sky.SkyboxDn = "rbxassetid://159454296"; sky.SkyboxFt = "rbxassetid://159454293"
+            sky.SkyboxLf = "rbxassetid://159454286"; sky.SkyboxRt = "rbxassetid://159454300"; sky.SkyboxUp = "rbxassetid://159454288"
+            Lighting.Brightness = 3; Lighting.ClockTime = 14; Lighting.FogEnd = 100000
+            Lighting.ExposureCompensation = 0.4; Lighting.OutdoorAmbient = Color3.fromRGB(130, 90, 210)
+            if not STATES.NightVision then Lighting.Ambient = Color3.fromRGB(90, 10, 130) end
+        end
+    else
+        Lighting.Brightness = 1; Lighting.ExposureCompensation = 0; Lighting.OutdoorAmbient = Color3.fromRGB(127, 127, 127)
+        Lighting.ClockTime = 14; Lighting.FogEnd = 100000
+    end
+end
+
+-- =========================================================================
+-- ===== USER INTERFACE CREATION (GIAO DIỆN BẢO LƯU 100%) =====
+-- =========================================================================
+local guiParent = (gethui and gethui()) or CoreGui
+if guiParent:FindFirstChild("PremiumKamuiGui") then guiParent.PremiumKamuiGui:Destroy() end
+if guiParent:FindFirstChild("SmallBtnGui") then guiParent.SmallBtnGui:Destroy() end
+
+local screenGui = Instance.new("ScreenGui", guiParent)
+screenGui.Name = "PremiumKamuiGui"
+screenGui.ResetOnSpawn = false
+screenGui.DisplayOrder = 999 
+
+local smallGui = Instance.new("ScreenGui", guiParent)
+smallGui.Name = "SmallBtnGui"
+smallGui.ResetOnSpawn = false
+smallGui.DisplayOrder = 1000
+
+local smallBtn = Instance.new("ImageButton", smallGui)
+smallBtn.Size = UDim2.new(0, 45, 0, 45)
+smallBtn.Position = UDim2.new(0.02, 0, 0.4, 0)
+smallBtn.BackgroundColor3 = Color3.fromRGB(20, 20, 30)
+smallBtn.Image = SHARINGAN_TRANSITION
+Instance.new("UICorner", smallBtn).CornerRadius = UDim.new(1, 0)
+Instance.new("UIStroke", smallBtn).Color = Color3.fromRGB(0, 255, 255)
+
+-- BẢO LƯU: Hiệu ứng ảo ảnh mắt Sharingan xoay giữa màn hình nguyên bản
+local eye = Instance.new("ImageLabel", screenGui)
+eye.AnchorPoint = Vector2.new(0.5, 0.5); eye.Position = UDim2.new(0.5, 0, 0.5, 0); eye.Size = UDim2.new(0, 0, 0, 0)
+eye.BackgroundTransparency = 1; eye.Image = SHARINGAN_TRANSITION; eye.ImageTransparency = 1; eye.ZIndex = 100; eye.Active = false
+
+local leftJougan = Instance.new("ImageLabel", screenGui)
+leftJougan.AnchorPoint = Vector2.new(0.5, 0.5); leftJougan.Position = UDim2.new(0.15, 0, 0.5, 0); leftJougan.Size = UDim2.new(0, 0, 0, 0)
+leftJougan.BackgroundTransparency = 1; leftJougan.Image = JOUGAN_EYE; leftJougan.ImageTransparency = 1; leftJougan.ZIndex = 50; leftJougan.Active = false
+
+local rightSharingan = Instance.new("ImageLabel", screenGui)
+rightSharingan.AnchorPoint = Vector2.new(0.5, 0.5); rightSharingan.Position = UDim2.new(0.85, 0, 0.5, 0); rightSharingan.Size = UDim2.new(0, 0, 0, 0)
+rightSharingan.BackgroundTransparency = 1; rightSharingan.Image = SHARINGAN_TRANSITION; rightSharingan.ImageTransparency = 1; rightSharingan.ZIndex = 50; rightSharingan.Active = false
+
+-- Khung Main Frame
+local mainFrame = Instance.new("ScrollingFrame", screenGui)
+mainFrame.Size = UDim2.new(0, 310, 0, 480); mainFrame.Position = UDim2.new(0.5, -155, 0.4, -240)
+mainFrame.BackgroundColor3 = Color3.fromRGB(10, 10, 15); mainFrame.Active = true
+mainFrame.CanvasSize = UDim2.new(0, 0, 0, 1200); mainFrame.ScrollBarThickness = 6; mainFrame.Visible = false
+Instance.new("UICorner", mainFrame).CornerRadius = UDim.new(0, 12)
+Instance.new("UIStroke", mainFrame).Color = Color3.fromRGB(0, 255, 255)
+Instance.new("UIStroke", mainFrame).Thickness = 2
+
+local function MakeDraggable(ui)
+    local dragging, dragInput, dragStart, startPos
+    ui.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true; dragStart = input.Position; startPos = ui.Position
+            input.Changed:Connect(function() 
+                if input.UserInputState == Enum.UserInputState.End then dragging = false end 
+            end)
+        end
+    end)
+    ui.InputChanged:Connect(function(input) 
+        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then 
+            dragInput = input 
+        end 
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if input == dragInput and dragging then
+            local delta = input.Position - dragStart
+            ui.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        end
+    end)
+end
+MakeDraggable(mainFrame)
+MakeDraggable(smallBtn)
+
+smallBtn.MouseButton1Click:Connect(function()
+    mainFrame.Visible = not mainFrame.Visible
+end)
+
+local title = Instance.new("TextLabel", mainFrame)
+title.Text = "✧ V13.1.0 - ĐẠP ĐẤT TRÊN KHÔNG TỐI THƯỢNG ✧"; title.Size = UDim2.new(1, 0, 0, 40)
+title.BackgroundTransparency = 1; title.TextColor3 = Color3.fromRGB(0, 255, 255)
+title.Font = Enum.Font.GothamBold; title.TextSize = 12
+
+local closeBtn = Instance.new("TextButton", mainFrame)
+closeBtn.Text = "X"; closeBtn.Size = UDim2.new(0, 30, 0, 30); closeBtn.Position = UDim2.new(1, -35, 0, 5)
+closeBtn.BackgroundTransparency = 1; closeBtn.TextColor3 = Color3.fromRGB(255, 50, 50)
+closeBtn.Font = Enum.Font.GothamBold; closeBtn.TextSize = 18
+closeBtn.MouseButton1Click:Connect(function() mainFrame.Visible = false end)
+
+local function CreateButton(text, yPos, color)
+    local btn = Instance.new("TextButton", mainFrame)
+    btn.Text = text
+    btn.Size = UDim2.new(0.9, 0, 0, 35)
+    btn.Position = UDim2.new(0.05, 0, 0, yPos)
+    btn.BackgroundColor3 = color
+    btn.TextColor3 = Color3.new(1, 1, 1)
+    btn.Font = Enum.Font.GothamSemibold
+    btn.TextSize = 12
+    btn.AutoButtonColor = true
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+    return btn
+end
+
+-- =========================================================================
+-- KHỞI TẠO CÁC NÚT BẤM CƠ BẢN
+-- =========================================================================
+local dimLabel = Instance.new("TextLabel", mainFrame)
+dimLabel.Text = Dimensions[CURRENT_DIMENSION_INDEX].Name; dimLabel.Size = UDim2.new(1, 0, 0, 25)
+dimLabel.Position = UDim2.new(0, 0, 0, 45); dimLabel.BackgroundTransparency = 1
+dimLabel.TextColor3 = Color3.fromRGB(255, 215, 0); dimLabel.Font = Enum.Font.GothamMedium
+
+local prevBtn = CreateButton("<", 45, Color3.fromRGB(40, 40, 60)); prevBtn.Size = UDim2.new(0, 30, 0, 25)
+local nextBtn = CreateButton(">", 45, Color3.fromRGB(40, 40, 60)); nextBtn.Size = UDim2.new(0, 30, 0, 25); nextBtn.Position = UDim2.new(0.95, -30, 0, 45)
+local kamuiBtn = CreateButton("ENTER REALM (E)", 75, Color3.fromRGB(150, 0, 0))
+
+local playerBox = Instance.new("TextBox", mainFrame)
+playerBox.PlaceholderText = "Nhập tên Player..."; playerBox.Size = UDim2.new(0.9, 0, 0, 35); playerBox.Position = UDim2.new(0.05, 0, 0, 115)
+playerBox.BackgroundColor3 = Color3.fromRGB(30, 30, 40); playerBox.TextColor3 = Color3.new(1, 1, 1); playerBox.Font = Enum.Font.Gotham; playerBox.Text = ""
+Instance.new("UICorner", playerBox).CornerRadius = UDim.new(0, 6)
+
+local spectateBtn = CreateButton("Spectate (Theo Dõi)", 155, Color3.fromRGB(150, 100, 0))
+local tpBtn = CreateButton("Teleport To Player", 195, Color3.fromRGB(0, 100, 150))
+local inviBtn = CreateButton("Tàng Hình (Ghost)", 235, Color3.fromRGB(80, 80, 80)) 
+local antiFlingBtn = CreateButton("Anti-Fling: " .. (STATES.AntiFling and "ON" or "OFF"), 275, STATES.AntiFling and Color3.fromRGB(0, 120, 0) or Color3.fromRGB(50, 50, 150))
+local noclipBtn = CreateButton("Xuyên Tường (Noclip): " .. (STATES.Noclip and "ON" or "OFF"), 315, STATES.Noclip and Color3.fromRGB(0, 120, 0) or Color3.fromRGB(100, 100, 100))
+
+-- NÚT FLY V2: ĐẠP ĐẤT TRÊN KHÔNG ĐA HƯỚNG
+local flyBtn = CreateButton("☁️ Đạp Đất Trên Không: " .. (STATES.Fly and "ON" or "OFF"), 355, STATES.Fly and Color3.fromRGB(0, 200, 150) or Color3.fromRGB(150, 0, 150))
+
+local nightVisionBtn = CreateButton("Night Vision: " .. (STATES.NightVision and "ON" or "OFF"), 395, STATES.NightVision and Color3.fromRGB(0, 120, 0) or Color3.fromRGB(180, 180, 0))
+local godModeBtn = CreateButton("Luân Hồi Tái Sinh: " .. (STATES.GodMode and "ON" or "OFF"), 435, STATES.GodMode and Color3.fromRGB(0, 120, 0) or Color3.fromRGB(200, 200, 200))
+godModeBtn.TextColor3 = STATES.GodMode and Color3.new(1,1,1) or Color3.new(0,0,0)
+
+local xTitle = Instance.new("TextLabel", mainFrame)
+xTitle.Text = "--- XIANXIA SKILLS & GOD EYES ---"; xTitle.Size = UDim2.new(1, 0, 0, 30)
+xTitle.Position = UDim2.new(0, 0, 0, 485); xTitle.BackgroundTransparency = 1; xTitle.TextColor3 = Color3.fromRGB(255, 100, 100)
+xTitle.Font = Enum.Font.GothamBold
+
+local mangekyouBtn = CreateButton("👁️ Sharingan (ESP Players): " .. (STATES.Mangekyou and "ON" or "OFF"), 520, STATES.Mangekyou and Color3.fromRGB(255, 50, 50) or Color3.fromRGB(200, 0, 0))
+local jouganBtn = CreateButton("👁️ Jougan (ESP Mobs + Tự Né): " .. (STATES.Jougan and "ON" or "OFF"), 560, STATES.Jougan and Color3.fromRGB(0, 255, 255) or Color3.fromRGB(0, 200, 255))
+jouganBtn.TextColor3 = Color3.new(0,0,0)
+local espItemBtn = CreateButton("🔍 Thấu Thị Vật Phẩm: " .. (STATES.EspItem and "ON" or "OFF"), 600, STATES.EspItem and Color3.fromRGB(255, 255, 0) or Color3.fromRGB(200, 150, 0))
+local thanThucBtn = CreateButton("🌌 Thần Thức Nhìn Xuyên: " .. (STATES.XRayVip and "ON" or "OFF"), 640, STATES.XRayVip and Color3.fromRGB(0, 255, 128) or Color3.fromRGB(0, 200, 255))
+thanThucBtn.TextColor3 = Color3.new(0,0,0)
+local antiCCBtn = CreateButton("Miễn Khống Tuyệt Đối: " .. (STATES.AntiCC and "ON" or "OFF"), 680, STATES.AntiCC and Color3.fromRGB(0, 120, 0) or Color3.fromRGB(0, 150, 200))
+local shiftlockBtn = CreateButton("Shiftlock Bất Chấp: " .. (STATES.Shiftlock and "ON" or "OFF"), 720, STATES.Shiftlock and Color3.fromRGB(0, 120, 0) or Color3.fromRGB(80, 80, 80))
+local fakeEspBtn = CreateButton("👁️ Thấu Thị Ảo Ảnh: " .. (STATES.RealFakeESP and "ON" or "OFF"), 760, STATES.RealFakeESP and Color3.fromRGB(50, 0, 255) or Color3.fromRGB(100, 0, 200))
+local hitboxBtn = CreateButton("🎯 Pháp Tướng Hitbox: " .. (STATES.ExpandHitbox and "ON" or "OFF"), 800, STATES.ExpandHitbox and Color3.fromRGB(255, 100, 0) or Color3.fromRGB(200, 50, 0))
+local yunusBtn = CreateButton("🔥 LOAD YUNUS HUB", 840, Color3.fromRGB(255, 0, 100))
+
+-- =========================================================================
+-- HỆ THỐNG LƯU TỌA ĐỘ VÀ ÂM NHẠC BOOMBOX
+-- =========================================================================
+local tpTitle = Instance.new("TextLabel", mainFrame)
+tpTitle.Text = "--- LƯU TỌA ĐỘ KAMUI ---"; tpTitle.Size = UDim2.new(1, 0, 0, 20)
+tpTitle.Position = UDim2.new(0, 0, 0, 890); tpTitle.BackgroundTransparency = 1; tpTitle.TextColor3 = Color3.fromRGB(255, 255, 0)
+tpTitle.Font = Enum.Font.GothamBold
+
+local slotLabel = Instance.new("TextLabel", mainFrame)
+slotLabel.Text = "Slot: 1"; slotLabel.Size = UDim2.new(0.3, 0, 0, 30); slotLabel.Position = UDim2.new(0.35, 0, 0, 915)
+slotLabel.BackgroundTransparency = 1; slotLabel.TextColor3 = Color3.fromRGB(255, 255, 255); slotLabel.Font = Enum.Font.GothamBold
+
+local prevSlotBtn = CreateButton("<", 915, Color3.fromRGB(40, 40, 60)); prevSlotBtn.Size = UDim2.new(0, 30, 0, 30); prevSlotBtn.Position = UDim2.new(0.2, 0, 0, 915)
+local nextSlotBtn = CreateButton(">", 915, Color3.fromRGB(40, 40, 60)); nextSlotBtn.Size = UDim2.new(0, 30, 0, 30); nextSlotBtn.Position = UDim2.new(0.7, 0, 0, 915)
+
+local saveLocBtn = CreateButton("Lưu Lại", 955, Color3.fromRGB(0, 150, 150)); saveLocBtn.Size = UDim2.new(0.28, 0, 0, 35)
+local loadLocBtn = CreateButton("Truyền Tống", 955, Color3.fromRGB(150, 100, 0)); loadLocBtn.Size = UDim2.new(0.32, 0, 0, 35); loadLocBtn.Position = UDim2.new(0.35, 0, 0, 955)
+local deleteLocBtn = CreateButton("Xóa Slot", 955, Color3.fromRGB(200, 50, 50)); deleteLocBtn.Size = UDim2.new(0.25, 0, 0, 35); deleteLocBtn.Position = UDim2.new(0.7, 0, 0, 955)
+
+local nTitle = Instance.new("TextLabel", mainFrame)
+nTitle.Text = "--- HUBS & MUSIC ---"; nTitle.Size = UDim2.new(1, 0, 0, 30); nTitle.Position = UDim2.new(0, 0, 0, 1005)
+nTitle.BackgroundTransparency = 1; nTitle.TextColor3 = Color3.fromRGB(0, 255, 150); nTitle.Font = Enum.Font.GothamBold
+
+local boomboxBtn = CreateButton("Mở Boombox UI", 1040, Color3.fromRGB(50, 150, 255))
+
+local boomboxFrame = Instance.new("Frame", screenGui)
+boomboxFrame.Size = UDim2.new(0, 250, 0, 150); boomboxFrame.Position = UDim2.new(0.5, 160, 0.5, 0)
+boomboxFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 25); boomboxFrame.Visible = false
+Instance.new("UICorner", boomboxFrame).CornerRadius = UDim.new(0, 8)
+Instance.new("UIStroke", boomboxFrame).Color = Color3.fromRGB(50, 150, 255)
+MakeDraggable(boomboxFrame)
+
+local bbCloseBtn = Instance.new("TextButton", boomboxFrame)
+bbCloseBtn.Text = "X"; bbCloseBtn.Size = UDim2.new(0,25,0,25); bbCloseBtn.Position = UDim2.new(1,-30,0,5)
+bbCloseBtn.BackgroundTransparency = 1; bbCloseBtn.TextColor3 = Color3.fromRGB(255,50,50); bbCloseBtn.Font = Enum.Font.GothamBold
+bbCloseBtn.MouseButton1Click:Connect(function() boomboxFrame.Visible = false end)
+
+local bbTitle = Instance.new("TextLabel", boomboxFrame)
+bbTitle.Size = UDim2.new(1,0,0,25); bbTitle.Text = "🎵 BOOMBOX MỞ RỘNG"
+bbTitle.BackgroundTransparency = 1; bbTitle.TextColor3 = Color3.new(1,1,1); bbTitle.Font = Enum.Font.GothamBold
+
+local bbIdBox = Instance.new("TextBox", boomboxFrame)
+bbIdBox.Size = UDim2.new(0.9,0,0,30); bbIdBox.Position = UDim2.new(0.05,0,0,35)
+bbIdBox.PlaceholderText = "Nhập Music ID..."
+bbIdBox.BackgroundColor3 = Color3.fromRGB(40,40,45); bbIdBox.TextColor3 = Color3.new(1,1,1); bbIdBox.Font = Enum.Font.Gotham
+Instance.new("UICorner", bbIdBox).CornerRadius = UDim.new(0, 4)
+
+local bbPlayBtn = Instance.new("TextButton", boomboxFrame)
+bbPlayBtn.Size = UDim2.new(0.4,0,0,30); bbPlayBtn.Position = UDim2.new(0.05,0,0,75); bbPlayBtn.Text = "PLAY"
+bbPlayBtn.BackgroundColor3 = Color3.fromRGB(0, 150, 50); bbPlayBtn.TextColor3 = Color3.new(1,1,1); bbPlayBtn.Font = Enum.Font.GothamBold
+Instance.new("UICorner", bbPlayBtn).CornerRadius = UDim.new(0, 4)
+
+local bbStopBtn = Instance.new("TextButton", boomboxFrame)
+bbStopBtn.Size = UDim2.new(0.4,0,0,30); bbStopBtn.Position = UDim2.new(0.55,0,0,75); bbStopBtn.Text = "STOP"
+bbStopBtn.BackgroundColor3 = Color3.fromRGB(150, 0, 0); bbStopBtn.TextColor3 = Color3.new(1,1,1); bbStopBtn.Font = Enum.Font.GothamBold
+Instance.new("UICorner", bbStopBtn).CornerRadius = UDim.new(0, 4)
+
+local muteLobbyBtn = Instance.new("TextButton", boomboxFrame)
+muteLobbyBtn.Size = UDim2.new(0.9,0,0,30); muteLobbyBtn.Position = UDim2.new(0.05,0,0,110); muteLobbyBtn.Text = "Tắt Nhạc Sảnh"
+muteLobbyBtn.BackgroundColor3 = Color3.fromRGB(100, 100, 100); muteLobbyBtn.TextColor3 = Color3.new(1,1,1); muteLobbyBtn.Font = Enum.Font.GothamBold
+Instance.new("UICorner", muteLobbyBtn).CornerRadius = UDim.new(0, 4)
+
+boomboxBtn.MouseButton1Click:Connect(function() boomboxFrame.Visible = not boomboxFrame.Visible end)
+bbPlayBtn.MouseButton1Click:Connect(function() 
+    local id = bbIdBox.Text:match("%d+")
+    if id then 
+        MainBGM:Pause(); Kamui2BGM:Pause(); CustomDimBGM:Pause()
+        BoomboxBGM.SoundId = "rbxassetid://" .. id; BoomboxBGM:Play()
+    end 
+end)
+bbStopBtn.MouseButton1Click:Connect(function() 
+    BoomboxBGM:Pause()
+    if IS_IN_KAMUI then 
+        local currentDimName = Dimensions[CURRENT_DIMENSION_INDEX].Name
+        if currentDimName == "KAMUI 2" then Kamui2BGM:Play() elseif DimensionMusics[currentDimName] then CustomDimBGM:Play() end 
+    else 
+        if MainBGM.Volume > 0 then MainBGM:Resume() end
+    end 
+end)
+muteLobbyBtn.MouseButton1Click:Connect(function()
+    if MainBGM.Volume > 0 then
+        MainBGM.Volume = 0; muteLobbyBtn.Text = "Bật Nhạc Sảnh"; muteLobbyBtn.BackgroundColor3 = Color3.fromRGB(0, 150, 150)
+    else
+        MainBGM.Volume = 1; muteLobbyBtn.Text = "Tắt Nhạc Sảnh"; muteLobbyBtn.BackgroundColor3 = Color3.fromRGB(100, 100, 100)
+    end
+end)
+
+local function GetTargetPlayer(str)
+    if str == "" then return nil end
+    str = string.lower(str)
+    for _, p in ipairs(Players:GetPlayers()) do 
+        if string.lower(string.sub(p.Name, 1, #str)) == str or string.lower(string.sub(p.DisplayName, 1, #str)) == str then 
+            return p 
+        end 
+    end
+    return nil
+end
+
+local function PlaySound(id, volume)
+    local s = Instance.new("Sound", CoreGui); s.SoundId = id; s.Volume = volume or 1; s:Play(); game.Debris:AddItem(s, 5)
+end
+
+local function GetInventoryStr(target)
+    local items = {}
+    if target:IsA("Player") and target:FindFirstChild("Backpack") then
+        for _, tool in ipairs(target.Backpack:GetChildren()) do if tool:IsA("Tool") then table.insert(items, tool.Name) end end
+    end
+    local char = target:IsA("Player") and target.Character or target
+    if char then 
+        for _, tool in ipairs(char:GetChildren()) do if tool:IsA("Tool") then table.insert(items, "(Tay) " .. tool.Name) end end 
+    end
+    if #items == 0 then return "Trống" end
+    local res = table.concat(items, ", ")
+    if string.len(res) > 40 then res = string.sub(res, 1, 37) .. "..." end
+    return res
+end
+
+-- =========================================================================
+-- ===== FIX LỖI VẬT LÝ KHI VÀO KAMUI (CHỐNG ĐỨNG IM TRÊN KHÔNG VÀ LỖI VĂNG) =====
+-- =========================================================================
+local function ActivateKamui(bypassAnim)
+    if KAMUI_COOLDOWN and not bypassAnim then return end
+    local char = player.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+    
+    if not bypassAnim then
+        KAMUI_COOLDOWN = true
+        task.delay(1.5, function() KAMUI_COOLDOWN = false end)
+        PlaySound(SOUNDS.Kamui, 3)
+        eye.ImageTransparency = 0; eye.Rotation = 0
+        TweenService:Create(eye, TweenInfo.new(0.4, Enum.EasingStyle.Exponential), {Size = UDim2.new(0, 700, 0, 700), Rotation = -720}):Play()
+        hrp.CFrame = hrp.CFrame * CFrame.Angles(0, math.rad(720), 0)
+        task.wait(0.4)
+    end
+
+    local currentDimName = Dimensions[CURRENT_DIMENSION_INDEX].Name
+
+    -- [TỐI ƯU HÓA XÓA LỰC]: Xóa sạch toàn bộ rác vật lý của Evade gây kẹt/văng
+    for _, v in ipairs(hrp:GetChildren()) do
+        if v:IsA("BodyVelocity") or v:IsA("BodyPosition") or v:IsA("BodyGyro") or v:IsA("AlignPosition") or v:IsA("LinearVelocity") or v:IsA("VectorForce") then
+            if v.Name ~= "SkyWalkGyro" and v.Name ~= "SkyWalkVelocity" then
+                v:Destroy()
+            end
+        end
+    end
+    
+    hrp.Anchored = false 
+
+    if not IS_IN_KAMUI then
+        _G.KamuiReturnPos = hrp.CFrame
+        IS_IN_KAMUI = true 
+        
+        -- Dịch chuyển người chơi thấp hơn xuống, gần sát mặt sàn thay vì quá cao
+        -- Sau đó ép tốc độ rơi (Velocity.Y âm) để chống trạng thái "Sleep" kẹt đứng im của Roblox Engine
+        hrp.CFrame = CFrame.new(Dimensions[CURRENT_DIMENSION_INDEX].Pos + Vector3.new(0, 5, 0))
+        hrp.Velocity = Vector3.new(0, -50, 0) 
+        hrp.RotVelocity = Vector3.zero
+
+        kamuiBtn.Text = "LEAVE REALM (E)"
+        kamuiBtn.BackgroundColor3 = Color3.fromRGB(0, 150, 80)
+        UpdateSkybox(true, currentDimName)
+        
+        if not BoomboxBGM.IsPlaying then
+            if currentDimName == "KAMUI 2" then 
+                MainBGM:Pause(); CustomDimBGM:Pause(); Kamui2BGM:Play() 
+            elseif DimensionMusics[currentDimName] then 
+                MainBGM:Pause(); Kamui2BGM:Pause(); CustomDimBGM.SoundId = DimensionMusics[currentDimName]; CustomDimBGM:Play()
+            else 
+                if MainBGM.Volume > 0 then MainBGM:Resume() end; Kamui2BGM:Pause(); CustomDimBGM:Pause() 
+            end
+        end
+    else
+        IS_IN_KAMUI = false 
+        
+        -- Dịch chuyển về điểm cũ và ép rơi cực nhẹ
+        hrp.CFrame = _G.KamuiReturnPos or CFrame.new(0, 100, 0)
+        hrp.Velocity = Vector3.new(0, -10, 0)
+        hrp.RotVelocity = Vector3.zero
+
+        kamuiBtn.Text = "ENTER REALM (E)"
+        kamuiBtn.BackgroundColor3 = Color3.fromRGB(150, 0, 0)
+        
+        UpdateSkybox(false)
+        if not BoomboxBGM.IsPlaying and MainBGM.Volume > 0 then 
+            MainBGM:Resume(); Kamui2BGM:Pause(); CustomDimBGM:Pause() 
+        end
+    end
+    if not bypassAnim then 
+        TweenService:Create(eye, TweenInfo.new(0.3), {Size = UDim2.new(0, 0, 0, 0), ImageTransparency = 1}):Play() 
+    end
+end
+
+kamuiBtn.MouseButton1Click:Connect(function() ActivateKamui(false) end)
+UserInputService.InputBegan:Connect(function(input, gpe) 
+    if not gpe and input.KeyCode == Enum.KeyCode.E then ActivateKamui(false) end 
+end)
+
+prevBtn.MouseButton1Click:Connect(function() 
+    CURRENT_DIMENSION_INDEX = CURRENT_DIMENSION_INDEX - 1; 
+    if CURRENT_DIMENSION_INDEX < 1 then CURRENT_DIMENSION_INDEX = #Dimensions end; 
+    dimLabel.Text = Dimensions[CURRENT_DIMENSION_INDEX].Name 
+    if IS_IN_KAMUI then UpdateSkybox(true, Dimensions[CURRENT_DIMENSION_INDEX].Name) end
+end)
+nextBtn.MouseButton1Click:Connect(function() 
+    CURRENT_DIMENSION_INDEX = CURRENT_DIMENSION_INDEX + 1; 
+    if CURRENT_DIMENSION_INDEX > #Dimensions then CURRENT_DIMENSION_INDEX = 1 end; 
+    dimLabel.Text = Dimensions[CURRENT_DIMENSION_INDEX].Name 
+    if IS_IN_KAMUI then UpdateSkybox(true, Dimensions[CURRENT_DIMENSION_INDEX].Name) end
+end)
+
+local ActiveHighlights = {}
+
+local function PlayJouganAnim()
+    leftJougan.ImageTransparency = 0; leftJougan.Size = UDim2.new(0,0,0,0)
+    TweenService:Create(leftJougan, TweenInfo.new(0.5, Enum.EasingStyle.Back), {Size = UDim2.new(0, 400, 0, 400)}):Play()
+    task.delay(1.5, function() TweenService:Create(leftJougan, TweenInfo.new(0.5), {Size = UDim2.new(0, 0, 0, 0), ImageTransparency = 1}):Play() end)
+end
+local function PlaySharinganAnim()
+    rightSharingan.ImageTransparency = 0; rightSharingan.Rotation = 0; rightSharingan.Size = UDim2.new(0,0,0,0)
+    TweenService:Create(rightSharingan, TweenInfo.new(0.5, Enum.EasingStyle.Quad), {Size = UDim2.new(0, 400, 0, 400), Rotation = 720}):Play()
+    task.delay(1.5, function() TweenService:Create(rightSharingan, TweenInfo.new(0.5), {Size = UDim2.new(0, 0, 0, 0), ImageTransparency = 1}):Play() end)
+end
+local function ClearHighlights(keyword)
+    for i = #ActiveHighlights, 1, -1 do
+        local obj = ActiveHighlights[i]
+        if obj and obj.Name:find(keyword) then 
+            if obj.Parent then obj:Destroy() end
+            table.remove(ActiveHighlights, i) 
+        end
+    end
+end
+
+mangekyouBtn.MouseButton1Click:Connect(function() 
+    STATES.Mangekyou = not STATES.Mangekyou
+    mangekyouBtn.Text = "👁️ Sharingan (ESP Players): " .. (STATES.Mangekyou and "ON" or "OFF")
+    mangekyouBtn.BackgroundColor3 = STATES.Mangekyou and Color3.fromRGB(255, 50, 50) or Color3.fromRGB(200, 0, 0)
+    if STATES.Mangekyou then PlaySound(SOUNDS.GodEye, 3); PlaySharinganAnim() else ClearHighlights("S_ESP") end 
+end)
+
+jouganBtn.MouseButton1Click:Connect(function() 
+    STATES.Jougan = not STATES.Jougan
+    jouganBtn.Text = "👁️ Jougan (ESP Mobs + Tự Né): " .. (STATES.Jougan and "ON" or "OFF")
+    jouganBtn.BackgroundColor3 = STATES.Jougan and Color3.fromRGB(0, 255, 255) or Color3.fromRGB(0, 200, 255)
+    if STATES.Jougan then PlaySound(SOUNDS.GodEye, 3); PlayJouganAnim() else ClearHighlights("J_ESP") end 
+end)
+
+espItemBtn.MouseButton1Click:Connect(function() 
+    STATES.EspItem = not STATES.EspItem
+    espItemBtn.Text = "🔍 Thấu Thị Vật Phẩm: " .. (STATES.EspItem and "ON" or "OFF")
+    espItemBtn.BackgroundColor3 = STATES.EspItem and Color3.fromRGB(255, 255, 0) or Color3.fromRGB(200, 150, 0)
+    espItemBtn.TextColor3 = STATES.EspItem and Color3.new(0,0,0) or Color3.new(1,1,1)
+    if not STATES.EspItem then ClearHighlights("I_ESP") end 
+end)
+
+local OriginalMaterials = {}
+thanThucBtn.MouseButton1Click:Connect(function()
+    STATES.XRayVip = not STATES.XRayVip
+    thanThucBtn.Text = "🌌 Thần Thức Nhìn Xuyên: " .. (STATES.XRayVip and "ON" or "OFF")
+    thanThucBtn.BackgroundColor3 = STATES.XRayVip and Color3.fromRGB(0, 255, 128) or Color3.fromRGB(0, 200, 255)
+    if STATES.XRayVip then
+        for _, obj in pairs(workspace:GetDescendants()) do
+            if obj:IsA("BasePart") and not obj.Parent:FindFirstChild("Humanoid") and obj.Name ~= "Terrain" then
+                OriginalMaterials[obj] = {Trans = obj.Transparency, Mat = obj.Material, Col = obj.Color}
+                obj.Transparency = 0.55; obj.Material = Enum.Material.SmoothPlastic; obj.Color = Color3.fromRGB(0, 200, 255)
+            end
+        end
+    else
+        for obj, data in pairs(OriginalMaterials) do 
+            if obj and obj.Parent then 
+                obj.Transparency = data.Trans; obj.Material = data.Mat; obj.Color = data.Col 
+            end 
+        end
+        OriginalMaterials = {}
+    end
+end)
+
+local OriginalFakeColors = {}
+fakeEspBtn.MouseButton1Click:Connect(function()
+    STATES.RealFakeESP = not STATES.RealFakeESP
+    fakeEspBtn.Text = "👁️ Thấu Thị Ảo Ảnh: " .. (STATES.RealFakeESP and "ON" or "OFF")
+    fakeEspBtn.BackgroundColor3 = STATES.RealFakeESP and Color3.fromRGB(50, 0, 255) or Color3.fromRGB(100, 0, 200)
+    
+    if STATES.RealFakeESP then
+        for _, v in pairs(workspace:GetDescendants()) do
+            if v:IsA("BasePart") and not v.Parent:FindFirstChild("Humanoid") and v.Name ~= "Terrain" then
+                OriginalFakeColors[v] = {Col = v.Color, Mat = v.Material, Trans = v.Transparency}
+                if not v.CanCollide and v.Transparency < 1 then 
+                    v.Color = Color3.fromRGB(0, 255, 255); v.Material = Enum.Material.Neon; v.Transparency = 0.3 
+                elseif v.CanCollide and v.Transparency == 1 then
+                    v.Color = Color3.fromRGB(255, 255, 0); v.Material = Enum.Material.Neon; v.Transparency = 0.5
+                elseif v.CanCollide then
+                    v.Color = Color3.fromRGB(255, 0, 0); v.Material = Enum.Material.ForceField; v.Transparency = 0.3
+                end
+            end
+        end
+    else
+        for obj, data in pairs(OriginalFakeColors) do
+            if obj and obj.Parent then 
+                obj.Color = data.Col; obj.Material = data.Mat; obj.Transparency = data.Trans 
+            end
+        end
+        OriginalFakeColors = {}
+    end
+end)
+
+local OriginalHitboxes = {}
+hitboxBtn.MouseButton1Click:Connect(function()
+    STATES.ExpandHitbox = not STATES.ExpandHitbox
+    hitboxBtn.Text = "🎯 Pháp Tướng Hitbox: " .. (STATES.ExpandHitbox and "ON" or "OFF")
+    hitboxBtn.BackgroundColor3 = STATES.ExpandHitbox and Color3.fromRGB(255, 100, 0) or Color3.fromRGB(200, 50, 0)
+    
+    if not STATES.ExpandHitbox then
+        for playerEx, data in pairs(OriginalHitboxes) do
+            if playerEx and playerEx.Character and playerEx.Character:FindFirstChild("HumanoidRootPart") then
+                local hrp = playerEx.Character.HumanoidRootPart
+                hrp.Size = data.Size; hrp.Transparency = data.Trans; hrp.BrickColor = data.Color; hrp.CanCollide = data.CanCollide
+            end
+        end
+        OriginalHitboxes = {}
+    end
+end)
+
+yunusBtn.MouseButton1Click:Connect(function()
+    pcall(function() loadstring(game:HttpGet("https://raw.githubusercontent.com/yunus154524/YunusLo1545-HUB/refs/heads/main/YunusLo1545%20HUB"))() end)
+end)
+
+inviBtn.MouseButton1Click:Connect(function()
+    STATES.Invisible = not STATES.Invisible
+    inviBtn.Text = "Tàng Hình (Ghost): " .. (STATES.Invisible and "ON" or "OFF")
+    inviBtn.BackgroundColor3 = STATES.Invisible and Color3.fromRGB(0, 150, 50) or Color3.fromRGB(80, 80, 80)
+    pcall(function() loadstring(game:HttpGet("https://pastebin.com/raw/vP6CrQJj"))() end)
+end)
+
+-- VÒNG LẶP XỬ LÝ SONG SONG (ESP & Hitbox)
+task.spawn(function()
+    while task.wait(0.1) do
+        if STATES.ExpandHitbox then
+            for _, p in ipairs(Players:GetPlayers()) do
+                if p ~= player and p.Character and p.Character:FindFirstChild("HumanoidRootPart") then
+                    local hrp = p.Character.HumanoidRootPart
+                    if hrp.Size.X < 15 then
+                        OriginalHitboxes[p] = {Size = hrp.Size, Trans = hrp.Transparency, Color = hrp.BrickColor, CanCollide = hrp.CanCollide}
+                        hrp.Size = Vector3.new(20, 20, 20)
+                        hrp.Transparency = 0.6; hrp.BrickColor = BrickColor.new("Really blue"); hrp.CanCollide = false
+                    end
+                end
+            end
+        end
+
+        if STATES.Mangekyou then
+            for _, p in ipairs(Players:GetPlayers()) do
+                if p ~= player and p.Character and p.Character:FindFirstChild("HumanoidRootPart") then
+                    local hl = p.Character:FindFirstChild("S_ESP_HL")
+                    if not hl then
+                        hl = Instance.new("Highlight", p.Character); hl.Name = "S_ESP_HL"; hl.FillColor = Color3.fromRGB(255, 0, 0); hl.OutlineColor = Color3.new(1,1,1)
+                        local bgui = Instance.new("BillboardGui", p.Character); bgui.Name = "S_ESP_GUI"; bgui.Size = UDim2.new(0, 150, 0, 60); bgui.StudsOffset = Vector3.new(0, 4, 0); bgui.AlwaysOnTop = true
+                        local txt = Instance.new("TextLabel", bgui); txt.Name = "Txt"; txt.Size = UDim2.new(1,0,1,0); txt.BackgroundTransparency = 1; txt.TextColor3 = Color3.fromRGB(255, 50, 50); txt.Font = Enum.Font.GothamBold; txt.TextStrokeTransparency = 0; txt.TextScaled = true
+                        table.insert(ActiveHighlights, hl); table.insert(ActiveHighlights, bgui)
+                    end
+                    if hl and hl.Parent and hl.Parent:FindFirstChild("S_ESP_GUI") then 
+                        hl.Parent.S_ESP_GUI.Txt.Text = "[PLAYER] " .. p.Name .. "\nHP: " .. math.floor(p.Character.Humanoid.Health) .. "\nĐồ: " .. GetInventoryStr(p) 
+                    end
+                end
+            end
+        end
+
+        if STATES.Jougan then
+            for _, obj in ipairs(workspace:GetDescendants()) do
+                if obj:IsA("Model") and obj:FindFirstChild("Humanoid") and obj:FindFirstChild("HumanoidRootPart") and not Players:GetPlayerFromCharacter(obj) then
+                    local hl = obj:FindFirstChild("J_ESP_HL")
+                    if not hl then
+                        hl = Instance.new("Highlight", obj); hl.Name = "J_ESP_HL"; hl.FillColor = Color3.fromRGB(0, 255, 255); hl.OutlineColor = Color3.new(0,0,0)
+                        local bgui = Instance.new("BillboardGui", obj); bgui.Name = "J_ESP_GUI"; bgui.Size = UDim2.new(0, 100, 0, 30); bgui.StudsOffset = Vector3.new(0, 3, 0); bgui.AlwaysOnTop = true
+                        local txt = Instance.new("TextLabel", bgui); txt.Name = "Txt"; txt.Size = UDim2.new(1,0,1,0); txt.BackgroundTransparency = 1; txt.TextColor3 = Color3.fromRGB(0, 255, 255); txt.Font = Enum.Font.GothamBold; txt.TextStrokeTransparency = 0; txt.TextScaled = true
+                        table.insert(ActiveHighlights, hl); table.insert(ActiveHighlights, bgui)
+                    end
+                    if hl and hl.Parent and hl.Parent:FindFirstChild("J_ESP_GUI") then 
+                        hl.Parent.J_ESP_GUI.Txt.Text = "[MOB] " .. obj.Name .. "\nHP: " .. math.floor(obj.Humanoid.Health) 
+                    end
+                end
+            end
+        end
+
+        if STATES.EspItem then
+            for _, obj in pairs(workspace:GetDescendants()) do
+                if obj:IsA("ProximityPrompt") or obj:IsA("VehicleSeat") or obj:IsA("Tool") or (obj:IsA("BasePart") and (obj.Name:lower():find("chest") or obj.Name:lower():find("item") or obj.Name:lower():find("drop"))) then
+                    local target = obj:IsA("BasePart") and obj or obj.Parent
+                    if target and target:IsA("Model") and target.PrimaryPart then target = target.PrimaryPart end
+                    if target and target:IsA("BasePart") and not target:FindFirstChild("I_ESP_GUI") then
+                        local bgui = Instance.new("BillboardGui", target); bgui.Name = "I_ESP_GUI"; bgui.Size = UDim2.new(0, 100, 0, 25); bgui.AlwaysOnTop = true
+                        local txt = Instance.new("TextLabel", bgui); txt.Size = UDim2.new(1,0,1,0); txt.BackgroundTransparency = 1; txt.TextColor3 = Color3.fromRGB(255, 255, 0); txt.TextStrokeTransparency = 0; txt.Font = Enum.Font.GothamBold; txt.Text = "🎁 " .. target.Name
+                        local hl = Instance.new("Highlight", target); hl.Name = "I_ESP_HL"; hl.FillColor = Color3.fromRGB(255, 255, 0)
+                        table.insert(ActiveHighlights, bgui); table.insert(ActiveHighlights, hl)
+                    end
+                end
+            end
+        end
+
+        for i = #ActiveHighlights, 1, -1 do
+            local hl = ActiveHighlights[i]
+            if not hl or not hl.Parent or not hl.Parent.Parent then 
+                if hl then pcall(function() hl:Destroy() end) end
+                table.remove(ActiveHighlights, i) 
+            end
+        end
+    end
+end)
+
+local isSpectating = false
+spectateBtn.MouseButton1Click:Connect(function()
+    if isSpectating then
+        isSpectating = false; spectateBtn.Text = "Spectate (Theo Dõi)"; spectateBtn.BackgroundColor3 = Color3.fromRGB(150, 100, 0)
+        if player.Character and player.Character:FindFirstChild("Humanoid") then camera.CameraSubject = player.Character.Humanoid end
+    else
+        local target = GetTargetPlayer(playerBox.Text)
+        if target and target.Character and target.Character:FindFirstChild("Humanoid") then
+            isSpectating = true; spectateBtn.Text = "Đang xem: " .. target.Name .. " (Click hủy)"; spectateBtn.BackgroundColor3 = Color3.fromRGB(0, 150, 50)
+            camera.CameraSubject = target.Character.Humanoid
+        end
+    end
+end)
+
+tpBtn.MouseButton1Click:Connect(function() 
+    local target = GetTargetPlayer(playerBox.Text)
+    if target and target.Character and target.Character:FindFirstChild("HumanoidRootPart") and player.Character then 
+        player.Character:PivotTo(target.Character.HumanoidRootPart.CFrame) 
+    end 
+end)
+
+antiFlingBtn.MouseButton1Click:Connect(function() STATES.AntiFling = not STATES.AntiFling; antiFlingBtn.Text = "Anti-Fling: " .. (STATES.AntiFling and "ON" or "OFF"); antiFlingBtn.BackgroundColor3 = STATES.AntiFling and Color3.fromRGB(0, 120, 0) or Color3.fromRGB(50, 50, 150) end)
+nightVisionBtn.MouseButton1Click:Connect(function() STATES.NightVision = not STATES.NightVision; nightVisionBtn.Text = "Night Vision: " .. (STATES.NightVision and "ON" or "OFF"); nightVisionBtn.BackgroundColor3 = STATES.NightVision and Color3.fromRGB(0, 120, 0) or Color3.fromRGB(180, 180, 0); if STATES.NightVision then Lighting.Ambient = Color3.fromRGB(255, 255, 255); Lighting.OutdoorAmbient = Color3.fromRGB(255, 255, 255) else Lighting.Ambient = Color3.fromRGB(138, 138, 138); Lighting.OutdoorAmbient = Color3.fromRGB(127, 127, 127) end end)
+godModeBtn.MouseButton1Click:Connect(function() STATES.GodMode = not STATES.GodMode; godModeBtn.Text = "Luân Hồi Tái Sinh: " .. (STATES.GodMode and "ON" or "OFF"); godModeBtn.BackgroundColor3 = STATES.GodMode and Color3.fromRGB(0, 120, 0) or Color3.fromRGB(200, 200, 200); godModeBtn.TextColor3 = STATES.GodMode and Color3.new(1,1,1) or Color3.new(0,0,0) end)
+noclipBtn.MouseButton1Click:Connect(function() STATES.Noclip = not STATES.Noclip; noclipBtn.Text = "Xuyên Tường (Noclip): " .. (STATES.Noclip and "ON" or "OFF"); noclipBtn.BackgroundColor3 = STATES.Noclip and Color3.fromRGB(0, 120, 0) or Color3.fromRGB(100, 100, 100) end)
+
+-- =========================================================================
+-- ===== BỘ PHÁP "ĐẠP ĐẤT TRÊN KHÔNG TỐI THƯỢNG" KẾT HỢP NOCLIP
+-- =========================================================================
+flyBtn.MouseButton1Click:Connect(function() 
+    STATES.Fly = not STATES.Fly
+    flyBtn.Text = "☁️ Đạp Đất Trên Không: " .. (STATES.Fly and "ON" or "OFF")
+    flyBtn.BackgroundColor3 = STATES.Fly and Color3.fromRGB(0, 200, 150) or Color3.fromRGB(150, 0, 150)
+    
+    if not STATES.Fly and player.Character then
+        local hrp = player.Character:FindFirstChild("HumanoidRootPart")
+        if hrp then
+            local oldBg = hrp:FindFirstChild("SkyWalkGyro")
+            local oldBv = hrp:FindFirstChild("SkyWalkVelocity")
+            if oldBg then oldBg:Destroy() end
+            if oldBv then oldBv:Destroy() end
+        end
+    end
+end)
+
+antiCCBtn.MouseButton1Click:Connect(function() STATES.AntiCC = not STATES.AntiCC; antiCCBtn.Text = "Miễn Khống Tuyệt Đối: " .. (STATES.AntiCC and "ON" or "OFF"); antiCCBtn.BackgroundColor3 = STATES.AntiCC and Color3.fromRGB(0, 120, 0) or Color3.fromRGB(0, 150, 200) end)
+shiftlockBtn.MouseButton1Click:Connect(function() STATES.Shiftlock = not STATES.Shiftlock; shiftlockBtn.Text = "Shiftlock: " .. (STATES.Shiftlock and "ON" or "OFF"); shiftlockBtn.BackgroundColor3 = STATES.Shiftlock and Color3.fromRGB(0, 120, 0) or Color3.fromRGB(80, 80, 80); if not STATES.Shiftlock then UserInputService.MouseBehavior = Enum.MouseBehavior.Default end end)
+
+local markerFolder = Instance.new("Folder", workspace); markerFolder.Name = "KamuiMarkers"
+prevSlotBtn.MouseButton1Click:Connect(function() CurrentSlot = CurrentSlot - 1; if CurrentSlot < 1 then CurrentSlot = 10 end; slotLabel.Text = "Slot: " .. CurrentSlot end)
+nextSlotBtn.MouseButton1Click:Connect(function() CurrentSlot = CurrentSlot + 1; if CurrentSlot > 10 then CurrentSlot = 1 end; slotLabel.Text = "Slot: " .. CurrentSlot end)
+
+saveLocBtn.MouseButton1Click:Connect(function() 
+    if player.Character and player.Character:FindFirstChild("HumanoidRootPart") then 
+        local cf = player.Character.HumanoidRootPart.CFrame
+        SavedLocations[CurrentSlot] = cf
+        local oldMarker = markerFolder:FindFirstChild("Marker_" .. CurrentSlot); if oldMarker then oldMarker:Destroy() end
+        local marker = Instance.new("Part", markerFolder); marker.Name = "Marker_" .. CurrentSlot
+        marker.Shape = Enum.PartType.Cylinder; marker.Size = Vector3.new(1, 5, 5)
+        marker.Color = Color3.fromRGB(150, 0, 255); marker.Material = Enum.Material.Neon
+        marker.Anchored = true; marker.CanCollide = false
+        marker.CFrame = cf * CFrame.new(0, -2, 0) * CFrame.Angles(0,0,math.rad(90)) 
+    end 
+end)
+loadLocBtn.MouseButton1Click:Connect(function() 
+    if SavedLocations[CurrentSlot] and player.Character and player.Character:FindFirstChild("HumanoidRootPart") then 
+        PlaySound(SOUNDS.Kamui, 2); player.Character:PivotTo(SavedLocations[CurrentSlot]) 
+    end 
+end)
+deleteLocBtn.MouseButton1Click:Connect(function() 
+    SavedLocations[CurrentSlot] = nil
+    local oldMarker = markerFolder:FindFirstChild("Marker_" .. CurrentSlot); if oldMarker then oldMarker:Destroy() end 
+end)
+
+-- =========================================================================
+-- ===== VÒNG LẶP CORE: XỬ LÝ HEARTBEAT VÀ RENDER TỐI THƯỢNG =====
+-- =========================================================================
+local HakiCooldown = false
+local UltiDefCooldown = false
+local lastHealth = 100
+local skyWalkSpeed = 65 -- Tăng tốc độ bay cho trải nghiệm Xianxia
+
+-- NÂNG CẤP NOCLIP XUYÊN TƯỜNG BẰNG STEPPED
+RunService.Stepped:Connect(function()
+    if (STATES.Noclip or STATES.Fly) and player.Character then
+        for _, part in ipairs(player.Character:GetDescendants()) do
+            if part:IsA("BasePart") and part.CanCollide then
+                part.CanCollide = false
+            end
+        end
+    end
+end)
+
+RunService.RenderStepped:Connect(function()
+    local char = player.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+
+    if STATES.Shiftlock and hrp and char:FindFirstChild("Humanoid") then
+        UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
+        if char.Humanoid.Health > 0 then
+            local camRot = camera.CFrame.LookVector
+            hrp.CFrame = CFrame.new(hrp.Position, hrp.Position + Vector3.new(camRot.X, 0, camRot.Z))
+        end
+    end
+end)
+
+RunService.Heartbeat:Connect(function()
+    local char = player.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    local hum = char and char:FindFirstChild("Humanoid")
+    if not hrp or not hum then return end
+
+    -- =====================================================================
+    -- LOGIC "ĐẠP ĐẤT TRÊN KHÔNG" TỐI THƯỢNG V2 (TỰ DO HƯỚNG THEO CAMERA)
+    -- =====================================================================
+    if STATES.Fly then
+        local bg = hrp:FindFirstChild("SkyWalkGyro")
+        local bv = hrp:FindFirstChild("SkyWalkVelocity")
+        
+        if not bg then
+            bg = Instance.new("BodyGyro", hrp)
+            bg.Name = "SkyWalkGyro"
+            bg.P = 9e4; bg.maxTorque = Vector3.new(9e9, 9e9, 9e9)
+        end
+        if not bv then
+            bv = Instance.new("BodyVelocity", hrp)
+            bv.Name = "SkyWalkVelocity"
+            bv.maxForce = Vector3.new(9e9, 9e9, 9e9)
+        end
+        
+        -- Luôn xoay người chơi theo hướng Camera (Shiftlock behavior in Fly)
+        bg.cframe = workspace.CurrentCamera.CFrame
+        
+        local cam = workspace.CurrentCamera
+        local moveDir = hum.MoveDirection
+        local targetVelocity = Vector3.zero
+        
+        -- Logic phím điều hướng dành cho PC (W, A, S, D)
+        local ctrl = {f = 0, b = 0, l = 0, r = 0}
+        if UserInputService:IsKeyDown(Enum.KeyCode.W) then ctrl.f = 1 end
+        if UserInputService:IsKeyDown(Enum.KeyCode.S) then ctrl.b = -1 end
+        if UserInputService:IsKeyDown(Enum.KeyCode.A) then ctrl.l = -1 end
+        if UserInputService:IsKeyDown(Enum.KeyCode.D) then ctrl.r = 1 end
+        
+        -- Tính toán vận tốc không gian 3D dựa trên Input
+        if ctrl.f ~= 0 or ctrl.b ~= 0 or ctrl.l ~= 0 or ctrl.r ~= 0 then
+            -- [Dành cho PC]: Bay bám theo Camera cực kỳ chính xác (tùy thích bay lên/xuống)
+            local moveVector = (cam.CFrame.LookVector * (ctrl.f + ctrl.b) + cam.CFrame.RightVector * (ctrl.r + ctrl.l))
+            if moveVector.Magnitude > 0 then
+                targetVelocity = moveVector.Unit * skyWalkSpeed
+            end
+        else
+            -- [Dành cho Mobile]: Ứng dụng MoveDirection kết hợp Camera LookVector
+            if moveDir.Magnitude > 0 then
+                -- Lấy cường độ ngang và nhúng thêm trục Y của Camera để Thumbstick có thể hướng bay lên/xuống
+                targetVelocity = moveDir * skyWalkSpeed
+                
+                -- Đo lường độ trỏ lên/xuống của Camera để ép Vector Y
+                local camPitch = cam.CFrame.LookVector.Y
+                local blendY = camPitch * skyWalkSpeed * (moveDir.Magnitude)
+                
+                -- Tổng hợp Vector để Mobile lướt mượt mà như Shiftlock PC
+                targetVelocity = Vector3.new(targetVelocity.X, targetVelocity.Y + blendY, targetVelocity.Z)
+            end
+        end
+        
+        -- Phím tắt cứng lên/xuống tuyệt đối cho PC (Space / Ctrl)
+        if UserInputService:IsKeyDown(Enum.KeyCode.Space) then 
+            targetVelocity = targetVelocity + Vector3.new(0, skyWalkSpeed, 0) 
+        end
+        if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then 
+            targetVelocity = targetVelocity - Vector3.new(0, skyWalkSpeed, 0) 
+        end
+        
+        bv.velocity = targetVelocity
+    end
+    
+    -- XỬ LÝ CHỐNG ĐỨNG IM KHI Ở TRONG KAMUI VÀ TẮT FLY
+    -- Nếu bị Engine Roblox đóng băng (Sleeping Physics), kích thích nhẹ để thả rơi người chơi
+    if IS_IN_KAMUI and not STATES.Fly and hrp.Velocity.Magnitude < 0.1 and hrp.Position.Y > (Dimensions[CURRENT_DIMENSION_INDEX].Pos.Y + 20) then
+        hrp.Velocity = Vector3.new(0, -10, 0)
+    end
+
+    local fallDestroyHeight = workspace.FallenPartsDestroyHeight + 100
+    if hrp.Position.Y < fallDestroyHeight and hrp.Position.Y > -50000 then
+        hrp.Velocity = Vector3.zero
+        hrp.CFrame = CFrame.new(hrp.Position.X, 500, hrp.Position.Z)
+        if not IS_IN_KAMUI then ActivateKamui(false) end
+    end
+
+    if STATES.AntiCC then
+        hum.PlatformStand = false; hum.Sit = false
+        if hum.WalkSpeed < 16 then hum.WalkSpeed = 16 end
+        if hum.JumpPower < 50 then hum.JumpPower = 50 end
+        
+        for _, v in ipairs(hrp:GetChildren()) do 
+            if (v:IsA("BodyVelocity") or v:IsA("BodyThrust") or v:IsA("BodyGyro") or v:IsA("BodyPosition") or v:IsA("RocketPropulsion")) and v.Name ~= "SkyWalkGyro" and v.Name ~= "SkyWalkVelocity" then 
+                v:Destroy() 
+            end 
+        end
+    end
+
+    if hum.Health > 0 and hum.Health <= (hum.MaxHealth * 0.15) and not IS_IN_KAMUI and not UltiDefCooldown then
+        UltiDefCooldown = true
+        game.StarterGui:SetCore("SendNotification", {Title="CẢNH BÁO TỬ VONG", Text="HP < 15%. Tự động trốn vào Kamui!", Duration=3})
+        ActivateKamui(false)
+        task.delay(30, function() UltiDefCooldown = false end)
+    end
+
+    if STATES.AntiFling then 
+        if hrp.Velocity.Magnitude > 250 or hrp.RotVelocity.Magnitude > 250 then 
+            hrp.Velocity = Vector3.zero; hrp.RotVelocity = Vector3.zero 
+        end 
+    end
+
+    if hum.Health < lastHealth then
+        if STATES.Jougan and not HakiCooldown then
+            HakiCooldown = true; PlaySound(SOUNDS.Dodge, 2)
+            local smoke = Instance.new("Smoke", hrp)
+            smoke.Color = Color3.new(1,1,1); smoke.Size = 5; smoke.Opacity = 0.5
+            game.Debris:AddItem(smoke, 1)
+            hrp.CFrame = hrp.CFrame * CFrame.new(0, 0, 15)
+            task.delay(1.5, function() HakiCooldown = false end)
+        end
+    end
+    lastHealth = hum.Health
+    
+    if IS_IN_KAMUI and (hrp.Position.Y < 20000) then 
+        hrp.Velocity = Vector3.zero
+        hrp.CFrame = CFrame.new(Dimensions[CURRENT_DIMENSION_INDEX].Pos + Vector3.new(0, 20, 0)) 
+    end
+end)
+
+print("[OMNI-DEV]: V13.1.0 TỐI THƯỢNG KHỞI TẠO. FLY V2 XUYÊN PHÁ VẬT LÝ, KAMUI BẢO LƯU THÀNH CÔNG 100%.")
+
